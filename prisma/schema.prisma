@@ -1,0 +1,213 @@
+// ============================================================
+// FlowDesk — Prisma Schema
+// Provider: SQLite (local dev). Swap to postgresql for prod.
+// Generator output: src/generated/prisma (Prisma 7 explicit path)
+// Connection URL is in prisma.config.ts, NOT here (Prisma 7 change).
+//
+// Multi-tenancy: every domain row is scoped by ownerId → User.
+// ALL queries in Server Actions MUST filter by ownerId — never
+// expose another user's data.
+//
+// Money: all monetary values stored as Int in paise
+// (100 paise = 1 INR). Display via formatPaise() helper.
+//
+// onDelete choices (documented):
+//   User → Client:       Restrict  — force explicit removal; prevent
+//                                    accidental user-delete cascade.
+//   User → Deal:         Restrict  — same rationale.
+//   User → Activity:     Restrict  — same rationale.
+//   User → Invoice:      Restrict  — same rationale.
+//   Client → Deal:       Cascade   — deals belong entirely to the
+//                                    client; orphaned deals are useless.
+//   Client → Activity:   Cascade   — activity timeline is meaningless
+//                                    without its client.
+//   Client → Invoice:    Cascade   — invoices are issued to a client;
+//                                    orphaned invoices break totals.
+//   Invoice → InvoiceItem: Cascade — items are a physical part of the
+//                                    invoice; cascade is correct here.
+// ============================================================
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+// SQLite stores enums as strings; Prisma handles the mapping transparently.
+
+enum ClientStatus {
+  LEAD
+  ACTIVE
+  INACTIVE
+}
+
+enum DealStage {
+  LEAD
+  QUALIFIED
+  PROPOSAL
+  WON
+  LOST
+}
+
+enum ActivityType {
+  NOTE
+  CALL
+  EMAIL
+  MEETING
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PAID
+  OVERDUE
+}
+
+// ─── User ─────────────────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  company      String?  // nullable — solo freelancers may have no company name
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations — Restrict to prevent silent cascade on user delete.
+  // Frontend must explicitly reassign or delete domain data first.
+  clients    Client[]
+  deals      Deal[]
+  activities Activity[]
+  invoices   Invoice[]
+
+  @@index([email])
+  @@map("users")
+}
+
+// ─── Client ───────────────────────────────────────────────────────────────────
+
+model Client {
+  id        String       @id @default(cuid())
+  ownerId   String
+  name      String
+  company   String?
+  email     String?
+  phone     String?
+  status    ClientStatus @default(LEAD)
+  notes     String?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  // Relations
+  owner      User       @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  deals      Deal[]
+  activities Activity[]
+  invoices   Invoice[]
+
+  // Composite index for the primary multi-tenant list query
+  @@index([ownerId])
+  @@index([ownerId, status])
+  @@index([ownerId, createdAt])
+  @@map("clients")
+}
+
+// ─── Deal ─────────────────────────────────────────────────────────────────────
+
+model Deal {
+  id                String    @id @default(cuid())
+  ownerId           String
+  clientId          String
+  title             String
+  valuePaise        Int       // money in paise; 0 = unknown/TBD
+  stage             DealStage @default(LEAD)
+  expectedCloseDate DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // Relations
+  owner  User   @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@index([clientId])
+  @@index([ownerId, stage])
+  @@index([ownerId, clientId])
+  @@map("deals")
+}
+
+// ─── Activity ─────────────────────────────────────────────────────────────────
+// The activity timeline is the primary input for the AI summary feature.
+// Keep content rich and varied so the LLM has material to work with.
+
+model Activity {
+  id        String       @id @default(cuid())
+  ownerId   String
+  clientId  String
+  type      ActivityType
+  content   String       // free-form text; can be long for MEETING/EMAIL types
+  createdAt DateTime     @default(now())
+
+  // Relations
+  owner  User   @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@index([clientId])
+  @@index([clientId, createdAt])
+  @@map("activities")
+}
+
+// ─── Invoice ──────────────────────────────────────────────────────────────────
+// Totals are computed from InvoiceItems at query time; no denormalized total
+// stored here to avoid drift. Compute: SUM(quantity * unitPrice) per item.
+// The @@unique([ownerId, number]) ensures invoice numbers are unique per user
+// workspace, not globally — two users can both have invoice #INV-001.
+
+model Invoice {
+  id        String        @id @default(cuid())
+  ownerId   String
+  clientId  String
+  number    String        // e.g. "INV-001"; unique per owner (see @@unique below)
+  status    InvoiceStatus @default(DRAFT)
+  issueDate DateTime
+  dueDate   DateTime
+  notes     String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  // Relations
+  owner  User          @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  client Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  items  InvoiceItem[]
+
+  // Invoice numbers are unique per user workspace
+  @@unique([ownerId, number])
+  @@index([ownerId])
+  @@index([clientId])
+  @@index([ownerId, status])
+  @@index([ownerId, dueDate])
+  @@map("invoices")
+}
+
+// ─── InvoiceItem ──────────────────────────────────────────────────────────────
+// Line items for an invoice. unitPrice in paise. Total = quantity * unitPrice.
+// Cascade: items are a physical part of the invoice document.
+
+model InvoiceItem {
+  id          String @id @default(cuid())
+  invoiceId   String
+  description String
+  quantity    Int    // unit count (not fractional)
+  unitPrice   Int    // paise
+
+  // Relations
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("invoice_items")
+}

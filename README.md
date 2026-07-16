@@ -22,7 +22,7 @@ A full-stack CRM for freelancers and small businesses: manage clients, track dea
 |---|---|
 | Framework | Next.js 16 (App Router) · React 19 · TypeScript 5 |
 | UI | Tailwind CSS v4 · shadcn/ui · Recharts · Plus Jakarta Sans |
-| Database | Prisma 7 ORM · SQLite via libSQL (swappable to PostgreSQL) |
+| Database | Prisma 7 ORM · PostgreSQL (Neon) via `@prisma/adapter-pg` |
 | Auth | Custom JWT (`jose`) + `bcryptjs` — see `src/proxy.ts` for route protection |
 | AI | Google Gemini REST API (`src/lib/ai.ts`) with graceful demo-mode fallback |
 
@@ -67,7 +67,7 @@ Then edit `.env`:
 
 | Variable | Required | Description |
 |---|---|---|
-| `DATABASE_URL` | ✅ | Keep the default `file:./prisma/dev.db` for local SQLite |
+| `DATABASE_URL` | ✅ | Your Neon PostgreSQL connection string (pooled `-pooler` host for Vercel) |
 | `AUTH_SECRET` | ✅ | JWT signing secret — generate one with `openssl rand -base64 32` |
 | `GEMINI_API_KEY` | ❌ | Optional. Leave empty → AI panel runs in demo mode. Get a free key at [Google AI Studio](https://aistudio.google.com/apikey) |
 | `GEMINI_MODEL` | ❌ | Optional model override (default: `gemini-3.5-flash`) |
@@ -75,7 +75,7 @@ Then edit `.env`:
 **5. Create the database and load demo data**
 
 ```bash
-pnpm db:migrate   # applies Prisma migrations (creates prisma/dev.db)
+pnpm db:migrate   # creates the tables in your Neon database
 pnpm db:seed      # loads demo user, clients, deals, activities & invoices
 ```
 
@@ -163,7 +163,7 @@ Old session cookies become invalid — just log in again.
 
 Deploys cleanly to **Vercel**:
 
-1. Switch the Prisma datasource to PostgreSQL (Neon/Supabase) — SQLite files don't persist on serverless
+1. Set `DATABASE_URL` to your Neon **pooled** connection string (the `-pooler` host)
 2. Set env vars: `DATABASE_URL`, `AUTH_SECRET`, and optionally `GEMINI_API_KEY`
 3. Update the placeholder domain (`flowdesk.example.com`) in `src/app/layout.tsx`, `robots.ts`, and `sitemap.ts` to your real URL for correct SEO/social previews
 

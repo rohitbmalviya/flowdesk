@@ -40,6 +40,16 @@ const PUBLIC_ROUTES = ['/']
 // Auth routes — redirect to dashboard if already logged in
 const PUBLIC_AUTH_ROUTES = ['/login', '/register']
 
+// Next's generated metadata images (opengraph-image.tsx, twitter-image.tsx,
+// icon.tsx …) are served from EXTENSION-LESS paths like /opengraph-image, so
+// they slip past the `*.png` exemptions in `config.matcher` below. This proxy
+// denies by default, so without this they resolve to a /login redirect — and
+// link-preview scrapers, which are never authenticated, silently get the sign-in
+// page instead of a card. Matches nested segments too (/blog/opengraph-image)
+// and the /<name>/<id> form generateImageMetadata produces.
+const METADATA_IMAGE_ROUTE =
+  /\/(opengraph-image|twitter-image|icon|apple-icon)(\/|$)/
+
 function matchesPrefix(pathname: string, prefixes: string[]): boolean {
   return prefixes.some(
     (prefix) => pathname === prefix || pathname.startsWith(prefix + '/')
@@ -49,7 +59,8 @@ function matchesPrefix(pathname: string, prefixes: string[]): boolean {
 function isPublic(pathname: string): boolean {
   return (
     matchesPrefix(pathname, PUBLIC_ROUTES) ||
-    matchesPrefix(pathname, PUBLIC_AUTH_ROUTES)
+    matchesPrefix(pathname, PUBLIC_AUTH_ROUTES) ||
+    METADATA_IMAGE_ROUTE.test(pathname)
   )
 }
 
